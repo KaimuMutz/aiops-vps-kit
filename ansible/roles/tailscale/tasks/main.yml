@@ -1,0 +1,24 @@
+---
+- name: Install Tailscale apt key
+  ansible.builtin.shell: |
+    set -euo pipefail
+    curl -fsSL https://pkgs.tailscale.com/stable/ubuntu/jammy.noarmor.gpg \
+      | tee /usr/share/keyrings/tailscale-archive-keyring.gpg >/dev/null
+    curl -fsSL https://pkgs.tailscale.com/stable/ubuntu/jammy.tailscale-keyring.list \
+      | tee /etc/apt/sources.list.d/tailscale.list
+  args:
+    creates: /usr/share/keyrings/tailscale-archive-keyring.gpg
+
+- name: Install Tailscale
+  ansible.builtin.apt:
+    name: tailscale
+    state: present
+    update_cache: true
+
+- name: Bring node up on tailnet (idempotent)
+  ansible.builtin.command: >
+    tailscale up
+    --authkey={{ tailscale_authkey }}
+    --ssh
+    --hostname={{ inventory_hostname }}
+  changed_when: false

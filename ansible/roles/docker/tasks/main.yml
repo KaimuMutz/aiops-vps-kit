@@ -1,0 +1,42 @@
+---
+- name: Install Docker via official script
+  ansible.builtin.shell: curl -fsSL https://get.docker.com | sh
+  args:
+    creates: /usr/bin/docker
+
+- name: Add deploy user to docker group
+  ansible.builtin.user:
+    name: "{{ deploy_user }}"
+    groups: docker
+    append: true
+
+- name: Ensure 2 GB swap
+  block:
+    - name: Check for swap file
+      ansible.builtin.stat:
+        path: /swapfile
+      register: swapfile
+
+    - name: Create swap file
+      ansible.builtin.command: fallocate -l 2G /swapfile
+      when: not swapfile.stat.exists
+
+    - name: Set permissions on swap file
+      ansible.builtin.file:
+        path: /swapfile
+        mode: "0600"
+      when: not swapfile.stat.exists
+
+    - name: mkswap
+      ansible.builtin.command: mkswap /swapfile
+      when: not swapfile.stat.exists
+
+    - name: swapon
+      ansible.builtin.command: swapon /swapfile
+      when: not swapfile.stat.exists
+
+    - name: Persist swap in fstab
+      ansible.builtin.lineinfile:
+        path: /etc/fstab
+        line: "/swapfile none swap sw 0 0"
+        state: present
