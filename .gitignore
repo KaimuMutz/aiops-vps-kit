@@ -1,0 +1,7 @@
+.env
+*.env
+!*.env.example
+ansible/inventory.ini
+secrets/*.enc
+secrets/*.age
+.DS_Store
