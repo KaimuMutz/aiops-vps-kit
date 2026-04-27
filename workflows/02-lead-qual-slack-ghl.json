@@ -1,0 +1,134 @@
+{
+  "name": "02 — Lead qualification → Slack + GHL",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "lead-intake",
+        "responseMode": "lastNode"
+      },
+      "name": "Webhook · /lead-intake",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [200, 240],
+      "webhookId": "lead-intake"
+    },
+    {
+      "parameters": {
+        "jsCode": "const required = ['email','name','message'];\nconst body = $json.body || $json;\nfor (const k of required) if (!body[k]) throw new Error(`missing ${k}`);\nreturn [{ json: body }];"
+      },
+      "name": "Validate payload",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [420, 240]
+    },
+    {
+      "parameters": {
+        "model": "claude-sonnet-4-6",
+        "messages": {
+          "values": [
+            {
+              "role": "system",
+              "content": "Score lead intent against this ICP rubric: B2B SaaS, 10–200 employees, decision-maker title. Output STRICT JSON {\"score\": 0..10, \"reason\": \"...\"}. Score > 7 = high intent."
+            },
+            { "role": "user", "content": "={{$json.name}} <{{$json.email}}>\\nCompany: {{$json.company || 'unknown'}}\\nTitle: {{$json.title || 'unknown'}}\\nMessage: {{$json.message}}" }
+          ]
+        }
+      },
+      "name": "Anthropic · Score lead",
+      "type": "n8n-nodes-base.anthropic",
+      "typeVersion": 1,
+      "position": [640, 240],
+      "credentials": { "anthropicApi": { "name": "Anthropic · ops" } }
+    },
+    {
+      "parameters": {
+        "jsCode": "const ai = JSON.parse($json.message?.content?.[0]?.text || $json.text || '{}');\nreturn [{ json: { ...$('Validate payload').item.json, score: ai.score ?? 0, reason: ai.reason ?? '' } }];"
+      },
+      "name": "Parse score",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [860, 240]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": { "version": 2 },
+          "conditions": [
+            { "leftValue": "={{$json.score}}", "rightValue": 7, "operator": { "type": "number", "operation": "gte" } }
+          ]
+        }
+      },
+      "name": "Score ≥ 7?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [1080, 240]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://services.leadconnectorhq.com/contacts/",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Authorization", "value": "=Bearer {{$credentials.ghlApi.apiKey}}" },
+            { "name": "Version", "value": "2021-07-28" }
+          ]
+        },
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            { "name": "email", "value": "={{$json.email}}" },
+            { "name": "name", "value": "={{$json.name}}" },
+            { "name": "tags", "value": "high-intent" }
+          ]
+        }
+      },
+      "name": "GHL · Create contact",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1320, 160]
+    },
+    {
+      "parameters": {
+        "channel": "#high-intent-leads",
+        "text": "=:fire: New high-intent lead — *{{$json.name}}* ({{$json.email}})\\nScore: *{{$json.score}}*\\nReason: {{$json.reason}}"
+      },
+      "name": "Slack · Post lead",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.2,
+      "position": [1320, 320],
+      "credentials": { "slackApi": { "name": "Slack · ops" } }
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": { "__rl": true, "value": "leads-sheet-id", "mode": "id" },
+        "sheetName": { "__rl": true, "value": "All Leads", "mode": "name" },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Timestamp": "={{$now}}",
+            "Name": "={{$json.name}}",
+            "Email": "={{$json.email}}",
+            "Score": "={{$json.score}}",
+            "Reason": "={{$json.reason}}"
+          }
+        }
+      },
+      "name": "Sheets · Log all",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.4,
+      "position": [1080, 460],
+      "credentials": { "googleSheetsOAuth2Api": { "name": "GSheets · ops" } }
+    }
+  ],
+  "connections": {
+    "Webhook · /lead-intake": { "main": [[ { "node": "Validate payload", "type": "main", "index": 0 } ]] },
+    "Validate payload":       { "main": [[ { "node": "Anthropic · Score lead", "type": "main", "index": 0 } ]] },
+    "Anthropic · Score lead": { "main": [[ { "node": "Parse score", "type": "main", "index": 0 } ]] },
+    "Parse score":            { "main": [[ { "node": "Score ≥ 7?", "type": "main", "index": 0 }, { "node": "Sheets · Log all", "type": "main", "index": 0 } ]] },
+    "Score ≥ 7?":             { "main": [[ { "node": "GHL · Create contact", "type": "main", "index": 0 }, { "node": "Slack · Post lead", "type": "main", "index": 0 } ], []] }
+  },
+  "settings": { "executionOrder": "v1" }
+}

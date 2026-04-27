@@ -1,0 +1,107 @@
+{
+  "name": "03 — Slack :taskme: → Monday.com item",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "slack-reaction",
+        "responseMode": "lastNode"
+      },
+      "name": "Webhook · Slack events",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [200, 240],
+      "webhookId": "slack-reaction"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": { "version": 2 },
+          "conditions": [
+            { "leftValue": "={{$json.body.event.type}}", "rightValue": "reaction_added", "operator": { "type": "string", "operation": "equals" } },
+            { "leftValue": "={{$json.body.event.reaction}}", "rightValue": "taskme", "operator": { "type": "string", "operation": "equals" } }
+          ],
+          "combinator": "and"
+        }
+      },
+      "name": "Is :taskme:?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [420, 240]
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "operation": "getReplies",
+        "channel": "={{$json.body.event.item.channel}}",
+        "ts": "={{$json.body.event.item.ts}}"
+      },
+      "name": "Slack · Read message",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.2,
+      "position": [640, 200],
+      "credentials": { "slackApi": { "name": "Slack · ops" } }
+    },
+    {
+      "parameters": {
+        "model": "claude-sonnet-4-6",
+        "messages": {
+          "values": [
+            { "role": "system", "content": "Convert this Slack message into a Monday.com task. Output STRICT JSON {\"title\":\"...\",\"board\":\"engineering|ops|sales\",\"due_in_days\":1..14,\"assignee_email\":\"...\"}. Pick the board from the message context. Default due in 3 days." },
+            { "role": "user", "content": "={{$json.messages[0].text}}" }
+          ]
+        }
+      },
+      "name": "Anthropic · Extract task",
+      "type": "n8n-nodes-base.anthropic",
+      "typeVersion": 1,
+      "position": [860, 200],
+      "credentials": { "anthropicApi": { "name": "Anthropic · ops" } }
+    },
+    {
+      "parameters": {
+        "jsCode": "const ai = JSON.parse($json.message?.content?.[0]?.text || $json.text || '{}');\nconst boardMap = { engineering: '111111', ops: '222222', sales: '333333' };\nreturn [{ json: { ...ai, boardId: boardMap[ai.board] || boardMap.ops }}];"
+      },
+      "name": "Parse + map board",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1080, 200]
+    },
+    {
+      "parameters": {
+        "operation": "create",
+        "boardId": "={{$json.boardId}}",
+        "name": "={{$json.title}}",
+        "additionalFields": {
+          "groupId": "topics"
+        }
+      },
+      "name": "Monday · Create item",
+      "type": "n8n-nodes-base.mondayCom",
+      "typeVersion": 1,
+      "position": [1300, 200],
+      "credentials": { "mondayComApi": { "name": "Monday · ops" } }
+    },
+    {
+      "parameters": {
+        "channel": "={{$('Webhook · Slack events').item.json.body.event.item.channel}}",
+        "text": "=:white_check_mark: Created Monday task — *{{$('Parse + map board').item.json.title}}* (board: {{$('Parse + map board').item.json.board}}, due in {{$('Parse + map board').item.json.due_in_days}}d)",
+        "otherOptions": { "thread_ts": "={{$('Webhook · Slack events').item.json.body.event.item.ts}}" }
+      },
+      "name": "Slack · Confirm in thread",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.2,
+      "position": [1520, 200],
+      "credentials": { "slackApi": { "name": "Slack · ops" } }
+    }
+  ],
+  "connections": {
+    "Webhook · Slack events":  { "main": [[ { "node": "Is :taskme:?", "type": "main", "index": 0 } ]] },
+    "Is :taskme:?":            { "main": [[ { "node": "Slack · Read message", "type": "main", "index": 0 } ], []] },
+    "Slack · Read message":    { "main": [[ { "node": "Anthropic · Extract task", "type": "main", "index": 0 } ]] },
+    "Anthropic · Extract task":{ "main": [[ { "node": "Parse + map board", "type": "main", "index": 0 } ]] },
+    "Parse + map board":       { "main": [[ { "node": "Monday · Create item", "type": "main", "index": 0 } ]] },
+    "Monday · Create item":    { "main": [[ { "node": "Slack · Confirm in thread", "type": "main", "index": 0 } ]] }
+  },
+  "settings": { "executionOrder": "v1" }
+}

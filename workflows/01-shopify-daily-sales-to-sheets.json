@@ -1,0 +1,92 @@
+{
+  "name": "01 — Shopify daily sales → Sheets + Slack",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            { "field": "cronExpression", "expression": "0 8 * * *" }
+          ]
+        }
+      },
+      "name": "Daily 08:00",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.1,
+      "position": [200, 240]
+    },
+    {
+      "parameters": {
+        "jsCode": "const tz = $env.TIMEZONE || 'UTC';\nconst end = new Date();\nend.setHours(0,0,0,0);\nconst start = new Date(end);\nstart.setDate(end.getDate() - 1);\nreturn [{ json: { since: start.toISOString(), until: end.toISOString() } }];"
+      },
+      "name": "Yesterday range",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [420, 240]
+    },
+    {
+      "parameters": {
+        "resource": "order",
+        "operation": "getAll",
+        "returnAll": true,
+        "filters": {
+          "createdAtMin": "={{$json.since}}",
+          "createdAtMax": "={{$json.until}}",
+          "status": "any"
+        }
+      },
+      "name": "Shopify · Get orders",
+      "type": "n8n-nodes-base.shopify",
+      "typeVersion": 1,
+      "position": [640, 240],
+      "credentials": { "shopifyApi": { "name": "Shopify · client A" } }
+    },
+    {
+      "parameters": {
+        "jsCode": "const orders = items.map(i => i.json);\nconst totalRevenue = orders.reduce((s,o) => s + parseFloat(o.total_price || 0), 0);\nconst skuCounts = {};\nfor (const o of orders) for (const li of (o.line_items||[])) {\n  skuCounts[li.sku||'-'] = (skuCounts[li.sku||'-']||0) + (li.quantity||0);\n}\nconst topSkus = Object.entries(skuCounts).sort((a,b)=>b[1]-a[1]).slice(0,5);\nreturn [{ json: { orderCount: orders.length, revenue: totalRevenue.toFixed(2), topSkus, date: new Date().toISOString().slice(0,10) }}];"
+      },
+      "name": "Aggregate",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [860, 240]
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": { "__rl": true, "value": "1AbCDeFGhIJKLmNoPQRsTuVWXYZ", "mode": "id" },
+        "sheetName": { "__rl": true, "value": "Daily Sales", "mode": "name" },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Date": "={{$json.date}}",
+            "Orders": "={{$json.orderCount}}",
+            "Revenue": "={{$json.revenue}}",
+            "Top SKUs": "={{$json.topSkus.map(x=>x[0]+':'+x[1]).join(', ')}}"
+          }
+        }
+      },
+      "name": "Sheets · Append row",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.4,
+      "position": [1080, 180],
+      "credentials": { "googleSheetsOAuth2Api": { "name": "GSheets · ops" } }
+    },
+    {
+      "parameters": {
+        "channel": "#daily-sales",
+        "text": "=Yesterday: *{{$json.orderCount}}* orders · *${{$json.revenue}}* revenue\\nTop SKUs: {{$json.topSkus.map(x=>x[0]+':'+x[1]).join(', ')}}"
+      },
+      "name": "Slack · Post summary",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.2,
+      "position": [1080, 320],
+      "credentials": { "slackApi": { "name": "Slack · ops" } }
+    }
+  ],
+  "connections": {
+    "Daily 08:00":         { "main": [[ { "node": "Yesterday range",      "type": "main", "index": 0 } ]] },
+    "Yesterday range":     { "main": [[ { "node": "Shopify · Get orders", "type": "main", "index": 0 } ]] },
+    "Shopify · Get orders":{ "main": [[ { "node": "Aggregate",            "type": "main", "index": 0 } ]] },
+    "Aggregate":           { "main": [[ { "node": "Sheets · Append row",  "type": "main", "index": 0 }, { "node": "Slack · Post summary", "type": "main", "index": 0 } ]] }
+  },
+  "settings": { "executionOrder": "v1" }
+}
